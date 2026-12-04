@@ -18,7 +18,7 @@ sealed class DupesForm : Form
     readonly ToolStripButton _rescan = new("Cerca di nuovo");
     readonly ToolStripButton _stop = new("Interrompi") { Enabled = false };
     readonly ToolStripButton _csv = new("Esporta CSV") { Enabled = false };
-    readonly ToolStripButton _delSafe = new("Elimina duplicati SICURI (dimensione + data)") { BackColor = Color.FromArgb(200, 230, 200) };
+    readonly ToolStripButton _delSafe = new("Elimina duplicati SICURI (dimensione + creazione o modifica)") { BackColor = Color.FromArgb(200, 230, 200) };
     readonly ToolStripButton _delAll = new("Elimina TUTTI i duplicati (solo dimensione)") { BackColor = Color.FromArgb(255, 205, 190) };
     readonly ToolStripButton _delSel = new("Elimina spuntati");
     CancellationTokenSource? _cts;
@@ -42,7 +42,7 @@ sealed class DupesForm : Form
         _sort.SelectedIndex = 0;
 
         var selMenu = new ToolStripDropDownButton("Seleziona");
-        selMenu.DropDownItems.Add("Duplicati sicuri (stessa dimensione e data)", null, (_, _) => SelectPaths(AllSafe()));
+        selMenu.DropDownItems.Add("Duplicati sicuri (dimensione + creazione o modifica al minuto)", null, (_, _) => SelectPaths(AllSafe()));
         selMenu.DropDownItems.Add("Tutti i duplicati (tieni 1 copia per blocco)", null, (_, _) => SelectPaths(AllDup()));
         selMenu.DropDownItems.Add(new ToolStripSeparator());
         selMenu.DropDownItems.Add("Tutto", null, (_, _) => SetAll(true));
@@ -59,7 +59,7 @@ sealed class DupesForm : Form
         var legend = new Label
         {
             Dock = DockStyle.Top, Height = 40, Padding = new Padding(8, 4, 8, 0),
-            Text = "Cartella: " + root + "\nConfronto SOLO sulla dimensione in byte.   ■ arancio = data di creazione/estensione diversa (da controllare)   ■ verde = stessa data di creazione (doppione sicuro)"
+            Text = "Cartella: " + root + "\nConfronto SOLO sulla dimensione in byte.   ■ arancio = data di creazione/modifica o estensione diversa (da controllare)   ■ verde = stessa data di creazione o stessa modifica al minuto (doppione sicuro)"
         };
         foreach (var (t, w) in new[] { ("Nome", 250), ("Est.", 50), ("Dimensione", 90), ("Creato", 130), ("Modificato", 130), ("Stato", 190), ("Cartella", 380) })
             _list.Columns.Add(t, w);
@@ -88,7 +88,7 @@ sealed class DupesForm : Form
             else if (e.Control && e.KeyCode == Keys.A) { foreach (ListViewItem i in _list.Items) i.Selected = true; }
         };
         _delSel.Click += async (_, _) => await DeleteChecked("i file spuntati");
-        _delSafe.Click += async (_, _) => { SelectPaths(AllSafe()); await DeleteChecked("i duplicati SICURI (stessa dimensione e stessa data di creazione)"); };
+        _delSafe.Click += async (_, _) => { SelectPaths(AllSafe()); await DeleteChecked("i duplicati SICURI (stessa dimensione + stessa data di creazione OPPURE stessa data di modifica al minuto)"); };
         _delAll.Click += async (_, _) => { SelectPaths(AllDup()); await DeleteChecked("TUTTI i duplicati (anche con data di creazione diversa)"); };
         Shown += async (_, _) => await Scan();
         FormClosing += (_, _) => _cts?.Cancel();
@@ -129,10 +129,12 @@ sealed class DupesForm : Form
             foreach (var f in g.Files) stato[f.Path] = "solo stessa dimensione";
             foreach (var c in clusters) foreach (var f in c.Files) stato[f.Path] = f == c.Keeper ? "★ originale consigliato" : "doppione sicuro";
             var note = g.CreatedDiffer ? "⚠ date di creazione diverse" : "stessa data di creazione";
+            note += g.ModifiedDiffer ? " · ⚠ date di modifica diverse (al minuto)" : " · stessa modifica al minuto";
             if (g.ExtensionsDiffer) note += " · ⚠ estensioni diverse";
             var grp = new ListViewGroup($"BLOCCO {gi}  —  {g.Files.Count} copie × {Fmt(g.Size)}  —  recuperabili {Fmt(g.WastedBytes)}  —  {note}");
             _list.Groups.Add(grp);
             try { grp.CollapsedState = ListViewGroupCollapsedState.Expanded; } catch { }
+            var modMinutes = g.Files.GroupBy(f => DuplicateSelector.MinuteOf(f.Modified)).Where(x => x.Count() >= 2).Select(x => x.Key).ToHashSet();
             foreach (var f in g.Files)
             {
                 var it = new ListViewItem(f.Name, grp) { UseItemStyleForSubItems = false, Tag = (f, g), Checked = checkedPaths.Contains(f.Path) };
@@ -140,6 +142,7 @@ sealed class DupesForm : Form
                 it.SubItems.Add(f.Created.ToString("g")); it.SubItems.Add(f.Modified.ToString("g"));
                 it.SubItems.Add(stato[f.Path]); it.SubItems.Add(Path.GetDirectoryName(f.Path) ?? "");
                 it.SubItems[3].BackColor = g.CreatedDiffer ? Warn : Same;
+                it.SubItems[4].BackColor = modMinutes.Contains(DuplicateSelector.MinuteOf(f.Modified)) ? Same : Warn;
                 if (g.ExtensionsDiffer) it.SubItems[1].BackColor = Warn;
                 if (stato[f.Path] == "doppione sicuro") it.SubItems[5].BackColor = Same;
                 else if (stato[f.Path].StartsWith("★")) it.SubItems[5].Font = new Font(_list.Font, FontStyle.Bold);
@@ -149,7 +152,7 @@ sealed class DupesForm : Form
         _list.EndUpdate(); _busy = false;
         long wasted = _groups.Sum(g => g.WastedBytes); int safe = AllSafe().Count;
         _status.Text = _groups.Count == 0 ? "Nessun file con la stessa dimensione trovato."
-            : $"{_groups.Count} blocchi, {_groups.Sum(g => g.Files.Count)} file, recuperabili {Fmt(wasted)}.   Doppioni sicuri (stessa data): {safe}.   Doppio clic = mostra nella cartella.";
+            : $"{_groups.Count} blocchi, {_groups.Sum(g => g.Files.Count)} file, recuperabili {Fmt(wasted)}.   Doppioni sicuri (stessa creazione o modifica al minuto): {safe}.   Doppio clic = mostra nella cartella.";
         _csv.Enabled = _groups.Count > 0; SetDelete(_groups.Count > 0); UpdateSel();
     }
 
@@ -238,9 +241,9 @@ sealed class DupesForm : Form
     {
         using var d = new SaveFileDialog { Filter = "CSV|*.csv", FileName = "foto_duplicate.csv" };
         if (d.ShowDialog(this) != DialogResult.OK) return;
-        var sb = new StringBuilder("Blocco;Nome;Estensione;Byte;Creato;Modificato;Percorso;DateDiverse;EstensioniDiverse\r\n");
+        var sb = new StringBuilder("Blocco;Nome;Estensione;Byte;Creato;Modificato;Percorso;DateDiverse;DateModificaDiverse;EstensioniDiverse\r\n");
         int gi = 0;
-        foreach (var g in _groups) { gi++; foreach (var f in g.Files) sb.AppendLine($"{gi};\"{f.Name}\";{f.Extension};{f.Size};{f.Created:s};{f.Modified:s};\"{f.Path}\";{(g.CreatedDiffer ? "si" : "no")};{(g.ExtensionsDiffer ? "si" : "no")}"); }
+        foreach (var g in _groups) { gi++; foreach (var f in g.Files) sb.AppendLine($"{gi};\"{f.Name}\";{f.Extension};{f.Size};{f.Created:s};{f.Modified:s};\"{f.Path}\";{(g.CreatedDiffer ? "si" : "no")};{(g.ModifiedDiffer ? "si" : "no")};{(g.ExtensionsDiffer ? "si" : "no")}"); }
         File.WriteAllText(d.FileName, sb.ToString(), new UTF8Encoding(true));
     }
 

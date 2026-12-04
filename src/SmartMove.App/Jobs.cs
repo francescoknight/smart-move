@@ -31,8 +31,9 @@ sealed class JobService : IDisposable
     {
         foreach (var j in _q.GetConsumingEnumerable(_stop.Token))
         {
-            try { Run(j); } catch (Exception ex) { _ui.BeginInvoke(() => MessageBox.Show(ex.Message, "Smart Move - errore")); }
-            if (Interlocked.Decrement(ref _pending) == 0) _ui.BeginInvoke(() => Idle?.Invoke());
+            try { Run(j); }
+            catch (Exception ex) { try { _ui.BeginInvoke(() => MessageBox.Show(ex.Message, "Smart Move - errore")); } catch { } }
+            if (Interlocked.Decrement(ref _pending) == 0) { try { _ui.BeginInvoke(() => Idle?.Invoke()); } catch { } }
         }
     }
 
@@ -46,9 +47,10 @@ sealed class JobService : IDisposable
         var prompt = new DialogPrompt(_ui, form!);
         IFileDeleter del = _opt.UseRecycleBin ? new RecycleBinDeleter() : new PermanentDeleter();
         var mover = new SmartMover(_opt, prompt, del, new WinCopier());
-        var prog = new Throttled(p => _ui.BeginInvoke(() => form!.UpdateProgress(p)));
-        var res = mover.Run(j.Sources, j.Dest, prog, ctl, j.Op);
-        _ui.Invoke(() => { form!.Close(); form.Dispose(); });
+        var prog = new Throttled(p => _ui.BeginInvoke(() => { if (!form!.IsDisposed) form.UpdateProgress(p); }));
+        MoveResult res = new();
+        try { res = mover.Run(j.Sources, j.Dest, prog, ctl, j.Op); }
+        finally { _ui.Invoke(() => { form!.Close(); form.Dispose(); }); }   // la finestra si chiude anche se il motore lancia un'eccezione
         if (j.ClearClipboardWhenDone && !res.Cancelled && res.Failures == 0) _ui.Invoke(() => { try { Clipboard.Clear(); } catch { } });
         _ui.Invoke(() => Summary(res));
     }

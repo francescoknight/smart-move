@@ -3,12 +3,13 @@
 Gestore di copia/spostamento in stile TeraCopy per Esplora file, con la regola **Smart Move** e tutte le opzioni della copia di Windows.
 
 ## Cosa fa
-Smart Move interviene **solo sullo spostamento**. La copia resta a Windows.
+Smart Move interviene su **taglia+incolla** e, di default, anche su **copia+incolla** (Ctrl+C → Ctrl+V).
+L'intercettazione della copia si può disattivare dal tray ("Intercetta anche la copia (Ctrl+C)") o con `InterceptCopy: false` in `config.json`.
 
 | In Esplora | Gestita da | Come |
 |---|---|---|
 | **Ctrl+X → Ctrl+V** (taglia e incolla) | Smart Move | processo residente con hook tastiera |
-| **Ctrl+C → Ctrl+V** (copia) | Windows | l'hook controlla gli appunti e lascia passare |
+| **Ctrl+C → Ctrl+V** (copia) | Smart Move (predefinito, disattivabile dal tray) | l'hook controlla gli appunti; con `InterceptCopy: false` resta a Windows |
 | **Maiusc + trascinamento** su una cartella | Smart Move (sperimentale) | drop handler, `install_drop.bat` |
 | Trascinamento normale / Ctrl / Alt su una cartella | Windows (stesso motore di Esplora, `SHFileOperation`) | il drop handler lancia `SmartMove.exe ... native` |
 | Trascinamento **tasto destro** → *Smart Move qui / Smart Copy qui* | Smart Move | voci esplicite del menu |
@@ -34,17 +35,18 @@ Stesso nome nella destinazione: se ha **la stessa dimensione esatta in byte** (l
 2. `install.bat` (nessun admin). Facoltativo: `install_drop.bat` per il trascinamento col sinistro.
 3. Rimozione: `uninstall.bat`. L'icona nell'area di notifica ha "Intercetta Ctrl+V" per disattivare al volo l'intercettazione.
 
-Configurazione: `%APPDATA%\SmartMove\config.json` (`CompareField`, `ToleranceSeconds`, `UseRecycleBin`, `VerifyAfterCopy`, `InterceptPaste`).
+Configurazione: `%APPDATA%\SmartMove\config.json` (`CompareField`, `ToleranceSeconds`, `UseRecycleBin`, `VerifyAfterCopy`, `InterceptPaste`, `InterceptCopy`).
 
 ## Limiti noti — leggere
-- **Ctrl+V**: viene intercettato solo se la finestra attiva è Esplora/Desktop, il focus non è in una casella di testo e negli appunti ci sono file. Negli altri casi (immagini, allegati Outlook, Questo PC, Cestino, cartelle zip, Libreria) passa a Esplora. Windows 11 con **più schede** nella stessa finestra: la cartella è ambigua, quindi lascia fare a Esplora.
+- **Ctrl+V**: viene intercettato solo se la finestra attiva è Esplora/Desktop, il focus non è in una casella di testo e negli appunti ci sono file. Negli altri casi (immagini, allegati Outlook, Questo PC, Cestino, cartelle zip, Libreria, risultati di ricerca) passa a Esplora. Windows 11 con **più schede** nella stessa finestra: Smart Move rileva la scheda attiva dalla catena del focus della tastiera (con fallback UI Automation sulla scheda selezionata); se non riesce a identificarla con certezza (es. due schede con lo stesso nome) lascia fare a Esplora.
 - **Drop handler (sinistro)**, comportamento scelto: i trascinamenti che **non** contengono file (immagini da browser, testo) su una cartella vengono **rifiutati**; Alt e Ctrl+Maiusc (collegamenti) sono rifiutati. Per sicurezza sui dati, dichiara sempre "copia" a Esplora e fa lo spostamento il motore, così Esplora non cancella gli originali mentre sono ancora in copia. **Non so se Esplora usa questo handler anche per i rilasci sullo sfondo della finestra aperta** (potrebbe valere solo per le icone di cartella). Se dà problemi: `uninstall_drop.bat`.
 - Ctrl+Z (annulla) di Esplora non copre le operazioni di Smart Move. Le richieste di elevazione ("Continua" come amministratore) non sono gestite: il file viene ignorato.
 - Le date: spostando tra dischi la copia riceve una nuova data di creazione; Smart Move la ripristina. File copiati con altri strumenti possono avere date diverse → usa `LastWriteTime` in config.
 
 ## Stato di verifica
-- **Verificato qui (Linux):** motore (`SmartMove.Core`) con 23 test xUnit; compilazione completa del codice C# dell'app (targeting pack Windows); compilazione della DLL con mingw-w64.
-- **Mai eseguito su Windows:** hook Ctrl+V, drop handler, handler tasto destro, finestre WinForms, CopyFileEx, Cestino. Aspettati correzioni al primo test reale. Il workflow CI compila su `windows-latest` ma non testa l'interfaccia.
+- Motore (`SmartMove.Core`) coperto da test xUnit (incluse le regole dei duplicati: dimensione + creazione o modifica al minuto).
+- Il workflow CI compila su `windows-latest`, esegue i test, un selftest reale del motore (stesso volume e tra volumi diversi), la prova del motore nativo, installazione/registrazione DLL e aggiornamento automatico.
+- Hook Ctrl+V, drop handler e finestre WinForms girano su Windows 11 reale: per diagnosticare l'intercettazione vedi `%APPDATA%\SmartMove\log.txt`.
 
 ## Aggiornamenti
 Ogni modifica passa dai test su Windows e viene pubblicata in https://github.com/francescoknight/smart-move/releases/tag/latest.
@@ -55,7 +57,7 @@ Lo script chiude Smart Move, sostituisce i file (la DLL usata da Esplora viene r
 Tasto destro su una cartella (o sul suo sfondo) → **Trova foto duplicate da questa cartella** (su Win11: "Mostra altre opzioni"). Cerca nelle sottocartelle file con la **stessa dimensione esatta in byte** (file vuoti ignorati; per default solo immagini).
 
 - **Blocchi:** ogni gruppo di copie è un blocco con intestazione ("BLOCCO 3 — 5 copie × 2,3 MB — recuperabili 9,2 MB"), comprimibile. Ordinabili per spazio recuperabile, dimensione del file, numero di copie o nome.
-- **Evidenziazione:** arancio = data di creazione o estensione diversa; verde = stessa data. La colonna *Stato* dice "★ originale consigliato", "doppione sicuro" o "solo stessa dimensione".
+- **Evidenziazione:** arancio = data di creazione o di modifica (al minuto) o estensione diversa; verde = stessa data di creazione o stessa data di modifica al minuto. La colonna *Stato* dice "★ originale consigliato", "doppione sicuro" o "solo stessa dimensione".
 - **Selezione:** caselle su ogni file, menu *Seleziona* (duplicati sicuri / tutti i duplicati / tutto / niente / inverti), tasto destro per spuntare le righe selezionate o un intero blocco tranne l'originale consigliato, Spazio per spuntare, Ctrl+A.
-- **Eliminazione (sempre nel Cestino, con conferma):** *Elimina duplicati SICURI* (stessa dimensione + stessa data di creazione), *Elimina TUTTI i duplicati* (solo dimensione), *Elimina spuntati*. In ogni blocco resta sempre almeno una copia. L'originale consigliato evita nomi tipo `(2)`, `_2`, `- Copia`, poi la data più vecchia, poi il percorso più corto.
+- **Eliminazione (sempre nel Cestino, con conferma):** *Elimina duplicati SICURI* (stessa dimensione + stessa data di creazione entro 2 s **oppure** stessa data di modifica al minuto), *Elimina TUTTI i duplicati* (solo dimensione), *Elimina spuntati*. In ogni blocco resta sempre almeno una copia. L'originale consigliato evita nomi tipo `(2)`, `_2`, `- Copia`, poi la data più vecchia, poi il percorso più corto.
 - Doppio clic = mostra nella cartella; esportazione CSV.

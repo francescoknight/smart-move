@@ -4,7 +4,8 @@ namespace SmartMove.Core;
 
 public enum DupSort { WastedSpace, FileSize, CopyCount, Name }
 
-/// <summary>Un insieme di copie con la stessa dimensione E la stessa data di creazione (doppioni "sicuri").</summary>
+/// <summary>Un insieme di copie con la stessa dimensione E la stessa data di creazione (tolleranza)
+/// OPPURE la stessa data di modifica al minuto (doppioni "sicuri").</summary>
 public sealed record SafeCluster(List<FileEntry> Files, FileEntry Keeper)
 {
     public IEnumerable<FileEntry> Deletable => Files.Where(f => f != Keeper);
@@ -14,6 +15,9 @@ public static class DuplicateSelector
 {
     static readonly Regex CopyLike = new(@"(\(\d+\)|_\d+|\s-\s?cop(ia|y)(\s\(\d+\))?|\scopy(\s\d+)?|\scopia)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    /// <summary>Tronca una data al minuto: confronto "al minuto" delle date di modifica.</summary>
+    public static DateTime MinuteOf(DateTime t) => new(t.Ticks - t.Ticks % TimeSpan.TicksPerMinute, t.Kind);
+
     /// <summary>Quale copia tenere: evita i nomi "da copia" ((2), _2, - Copia), poi la data di creazione più vecchia, poi il percorso più corto.</summary>
     public static FileEntry PickKeeper(IEnumerable<FileEntry> files) =>
         files.OrderBy(f => CopyLike.IsMatch(Path.GetFileNameWithoutExtension(f.Name)) ? 1 : 0)
@@ -21,23 +25,42 @@ public static class DuplicateSelector
              .ThenBy(f => f.Path.Length)
              .ThenBy(f => f.Path, StringComparer.OrdinalIgnoreCase).First();
 
-    /// <summary>Raggruppa i file del gruppo per data di creazione (tolleranza in secondi); restituisce solo i cluster con almeno 2 file.</summary>
+    /// <summary>Raggruppa i file del gruppo per data di creazione (tolleranza in secondi) O per data di modifica
+    /// (stesso minuto). I cluster che condividono file si fondono. Restituisce solo i cluster con almeno 2 file.</summary>
     public static List<SafeCluster> SafeClusters(DupGroup g, double toleranceSeconds = 2.0)
     {
-        var result = new List<SafeCluster>();
-        var sorted = g.Files.OrderBy(f => f.Created).ToList();
-        var cur = new List<FileEntry>();
-        foreach (var f in sorted)
+        var files = g.Files;
+        var parent = new int[files.Count];
+        for (int i = 0; i < parent.Length; i++) parent[i] = i;
+        int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+        void Union(int a, int b) => parent[Find(a)] = Find(b);
+
+        // data di creazione: finestra ordinata con tolleranza (semantica storica, ancorata al primo del cluster)
+        var byC = Enumerable.Range(0, files.Count).OrderBy(i => files[i].Created).ToList();
+        for (int s = 0, e; s < byC.Count; s = e)
         {
-            if (cur.Count > 0 && (f.Created - cur[0].Created).TotalSeconds > toleranceSeconds) { Flush(); }
-            cur.Add(f);
+            e = s + 1;
+            while (e < byC.Count && (files[byC[e]].Created - files[byC[s]].Created).TotalSeconds <= toleranceSeconds) e++;
+            for (int j = s + 1; j < e; j++) Union(byC[s], byC[j]);
         }
-        Flush();
+        // data di modifica: stesso minuto = indice quasi certo di duplicato (insieme alla dimensione, già uguale nel gruppo)
+        foreach (var grp in Enumerable.Range(0, files.Count).GroupBy(i => MinuteOf(files[i].Modified)))
+        {
+            var first = grp.First();
+            foreach (var i in grp.Skip(1)) Union(first, i);
+        }
+
+        var result = new List<SafeCluster>();
+        foreach (var comp in Enumerable.Range(0, files.Count).GroupBy(Find).Where(c => c.Count() >= 2))
+        {
+            var fs = comp.Select(i => files[i]).ToList();
+            result.Add(new SafeCluster(fs, PickKeeper(fs)));
+        }
         return result;
-        void Flush() { if (cur.Count >= 2) result.Add(new SafeCluster(cur, PickKeeper(cur))); cur = new List<FileEntry>(); }
     }
 
-    /// <summary>Copie eliminabili con sicurezza: stessa dimensione e stessa data di creazione di un'altra copia che resta.</summary>
+    /// <summary>Copie eliminabili con sicurezza: stessa dimensione e stessa data di creazione (tolleranza)
+    /// o stessa data di modifica al minuto di un'altra copia che resta.</summary>
     public static List<FileEntry> SafeDeletes(DupGroup g, double toleranceSeconds = 2.0) =>
         SafeClusters(g, toleranceSeconds).SelectMany(c => c.Deletable).ToList();
 
@@ -82,7 +105,13 @@ public static class DuplicateSelector
             var left = g.Files.Where(f => !removedPaths.Contains(f.Path)).ToList();
             if (left.Count < 2) continue;
             var minC = left.Min(f => f.Created); var maxC = left.Max(f => f.Created);
-            res.Add(new DupGroup { Size = g.Size, Files = left, CreatedDiffer = (maxC - minC).TotalSeconds > tol, ExtensionsDiffer = left.Select(f => f.Extension).Distinct().Count() > 1 });
+            res.Add(new DupGroup
+            {
+                Size = g.Size, Files = left,
+                CreatedDiffer = (maxC - minC).TotalSeconds > tol,
+                ModifiedDiffer = MinuteOf(left.Min(f => f.Modified)) != MinuteOf(left.Max(f => f.Modified)),
+                ExtensionsDiffer = left.Select(f => f.Extension).Distinct().Count() > 1
+            });
         }
         return res;
     }

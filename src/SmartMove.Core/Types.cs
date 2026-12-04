@@ -36,6 +36,8 @@ public sealed class SmartMoveOptions
     public bool VerifyAfterCopy { get; set; } = false;
     /// <summary>Intercetta Ctrl+V in Esplora file (processo tray).</summary>
     public bool InterceptPaste { get; set; } = true;
+    /// <summary>Intercetta anche la copia (Ctrl+C → Ctrl+V), non solo il taglia. Disattivabile dal tray.</summary>
+    public bool InterceptCopy { get; set; } = true;
 }
 
 public sealed record ConflictChoice(ConflictAction Action, bool ApplyToAll);

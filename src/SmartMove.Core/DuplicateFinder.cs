@@ -8,6 +8,8 @@ public sealed class DupGroup
     public List<FileEntry> Files { get; init; } = new();
     /// <summary>Le date di creazione non coincidono (oltre la tolleranza).</summary>
     public bool CreatedDiffer { get; init; }
+    /// <summary>Le date di modifica non coincidono (al minuto).</summary>
+    public bool ModifiedDiffer { get; init; }
     public bool ExtensionsDiffer { get; init; }
     /// <summary>Spazio recuperabile tenendo una sola copia.</summary>
     public long WastedBytes => Size * (Files.Count - 1);
@@ -63,6 +65,7 @@ public static class DuplicateFinder
             {
                 Size = size, Files = files,
                 CreatedDiffer = (maxC - minC).TotalSeconds > toleranceSeconds,
+                ModifiedDiffer = DuplicateSelector.MinuteOf(files.Min(f => f.Modified)) != DuplicateSelector.MinuteOf(files.Max(f => f.Modified)),
                 ExtensionsDiffer = files.Select(f => f.Extension).Distinct().Count() > 1
             });
         }

@@ -105,13 +105,16 @@ sealed class TrayContext : ApplicationContext
     {
         _host = new Form { ShowInTaskbar = false, Opacity = 0 }; _host.Show(); _host.Hide();
         _svc = new JobService(_host, opt); _svc.StartPipeServer();
-        _hook = new KeyboardHook { Enabled = opt.InterceptPaste };
+        _hook = new KeyboardHook { Enabled = opt.InterceptPaste, InterceptCopy = opt.InterceptCopy };
         _hook.PasteRequested += hwnd => _host.BeginInvoke(() => OnPaste(hwnd));
 
         var toggle = new ToolStripMenuItem("Intercetta Ctrl+V") { Checked = opt.InterceptPaste, CheckOnClick = true };
         toggle.CheckedChanged += (_, _) => { _hook.Enabled = toggle.Checked; };
+        var toggleCopy = new ToolStripMenuItem("Intercetta anche la copia (Ctrl+C)") { Checked = opt.InterceptCopy, CheckOnClick = true };
+        toggleCopy.CheckedChanged += (_, _) => { _hook.InterceptCopy = toggleCopy.Checked; };
         var menu = new ContextMenuStrip();
         menu.Items.Add(toggle);
+        menu.Items.Add(toggleCopy);
         menu.Items.Add("Apri registro (log)", null, (_, _) => { if (File.Exists(Log.PathFile)) System.Diagnostics.Process.Start("notepad.exe", Log.PathFile); });
         menu.Items.Add("Apri configurazione", null, (_, _) => System.Diagnostics.Process.Start("notepad.exe", Program.ConfigPath));
         menu.Items.Add("Cerca aggiornamenti", null, (_, _) =>
@@ -131,7 +134,7 @@ sealed class TrayContext : ApplicationContext
         string? dest = null; JobRequest? job = null;
         try { dest = ShellFolders.ForWindow(hwnd); if (dest != null) job = Program.PasteJob(dest); }
         catch (Exception ex) { Log.Write("Errore nel trovare la cartella: " + ex.Message); }
-        if (job != null && job.Op != Operation.Move) { Log.Write("Ctrl+V: non è un taglia -> passo a Esplora"); job = null; }
+        if (job != null && job.Op != Operation.Move && !_hook.InterceptCopy) { Log.Write("Ctrl+V: copia non intercettata (opzione) -> passo a Esplora"); job = null; }
         if (job == null) { Log.Write($"Ctrl+V: cartella={(dest ?? "non trovata")} -> passo a Esplora"); KeyboardHook.PassThroughPaste(); return; }   // non sappiamo gestirlo: ci pensa Esplora
         Log.Write($"Ctrl+V: {job.Op} di {job.Sources.Count} elementi in {dest}");
         _svc.Enqueue(job);
